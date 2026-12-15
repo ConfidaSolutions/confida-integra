@@ -31,6 +31,7 @@ everything required to integrate, and nothing about the contracts is a secret.
 | [`spec/versioning-policy.md`](spec/versioning-policy.md) | What counts as additive vs. breaking |
 | [`examples/curl/`](examples/curl/) | Copy-paste `curl` cookbook for the API |
 | [`sdk/python/`](sdk/python/) | `confida-integra-client` — sync + async |
+| [`mcp/`](mcp/) | `confida-integra-mcp` — MCP server so AI assistants can query the register (read-only, alpha) |
 | [`examples/`](examples/) | CMDB sync, OpenShift deployment, Proxmox guest |
 | [`charts/`](charts/) | Helm chart **skeleton** (production-ready when full K8s manifests ship) |
 | [`i18n/`](i18n/) | UI language packs — use them, or contribute one and it ships with the product |
@@ -57,6 +58,14 @@ curl -H "Authorization: Bearer cnf_v1_<id><secret>" \
 
 See [`examples/curl/`](examples/curl/) for the full cookbook (filters,
 pagination, and conditional `ETag` requests).
+
+## Ask the register from an AI assistant
+
+[`mcp/`](mcp/) is a local [MCP](https://modelcontextprotocol.io) server over
+the same API. Added to Claude Code, Claude Desktop or another MCP client, it
+lets the assistant answer "what is affected if this system goes down?" from
+the live register. It is read-only, withholds personal data by default, and
+says so when the instance serves demo data. See [`mcp/README.md`](mcp/README.md).
 
 ## Northbound API at a glance
 
@@ -115,5 +124,6 @@ frameworks assessed against, controls that ship, known limitations — see
 
 > **Availability note.** This repository is the canonical one:
 > [`github.com/ConfidaSolutions/confida-integra`](https://github.com/ConfidaSolutions/confida-integra).
-> The PyPI package `confida-integra-client` is **not published yet** — until it
-> is, install the SDK from source (see [`sdk/python/`](sdk/python/)).
+> The PyPI packages `confida-integra-client` and `confida-integra-mcp` are
+> **not published yet** — until they are, install from source (see
+> [`sdk/python/`](sdk/python/) and [`mcp/`](mcp/)).

@@ -14,6 +14,21 @@ versioning follows [Semantic Versioning](https://semver.org/) as scoped in
 
 ### Added
 
+- **`mcp/` — `confida-integra-mcp` 0.1.0 (alpha).** A local MCP server (stdio)
+  over the northbound API, so an AI assistant can query the register. Six
+  read-only tools: `register_overview`, `find_systems`, `get_system`,
+  `list_integrations`, `get_integration` and `dependencies`. Every result
+  carries its data source and flags demo data; results are bounded; owner
+  e-mail addresses and data owners are withheld unless switched on; field
+  values are sanitised and described to the model as data, not instructions.
+  Works with any Integra 0.9.5 or later: search and dependency traversal run in
+  the adapter. Requires Python 3.10.
+- **Python SDK:** `systems()` and `system(name)`, with a `System` model;
+  `integrations_page()`, returning a `Page` with the API's totals; the
+  `missing` filter; a `user_agent` option, so a consumer is named in
+  Integra's API audit log; `RateLimitError.retry_after`; `verify` accepts an
+  `ssl.SSLContext` for an internal certificate authority.
+
 - **`spec/fingerprint.md`** — the integration-id algorithm, published as
   fingerprint version 1: the seven inputs and their order, canonicalisation
   (the exact whitespace set and the Unicode lowercase mapping), separator,
@@ -26,6 +41,9 @@ versioning follows [Semantic Versioning](https://semver.org/) as scoped in
 
 ### Fixed
 
+- SDK: the `missing` filter was silently dropped instead of sent; the README
+  called the `system` filter a substring match, but the API matches the exact
+  name, case-insensitively.
 - `spec/integration-node.schema.json` described `id` as a fingerprint of five
   attributes; it is seven — the namespace locator and `org` were missing.
   `kubernetes` added to the `source` examples.
