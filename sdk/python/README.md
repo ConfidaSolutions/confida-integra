@@ -57,17 +57,55 @@ c.integrations(
     status="active",
     criticality=["high", "critical"],
     source="proxmox",
-    system="crm",                 # substring match on source/destination
-    team="integration",
+    system="crm",                 # exact name (case-insensitive) on source or destination
+    team="integration",           # exact match on owner
+    missing=True,                 # only integrations no source currently observes
     updated_since=datetime(2026, 6, 1, tzinfo=timezone.utc),  # or an RFC3339 str
     fields=["id", "source_system", "destination_system", "status"],
     per_page=200,
 )
 ```
 
+`integrations_page()` takes the same filters and returns one `Page` with the
+totals the API reported (`items`, `page`, `per_page`, `total_items`,
+`total_pages`), for callers that show a page at a time:
+
+```python
+p = c.integrations_page(page=1, per_page=25, criticality="critical")
+print(p.total_items, "critical integrations;", len(p.items), "on this page")
+```
+
+## Systems
+
+```python
+for s in c.systems():                 # every system named by an integration
+    print(s.name, s.inbound_count, s.outbound_count)
+
+s = c.system("SAP ERP")               # case-insensitive; NotFoundError if unknown
+print(s.environments, s.inbound_ids, s.outbound_ids)
+```
+
+Systems are derived from integration endpoints, so a system with no
+integrations does not appear. A name containing `/` cannot be fetched with
+`system()`; find it in `systems()` instead.
+
+## Connection options
+
+```python
+import ssl
+
+Client(
+    "https://integra.example.org",
+    token="cnf_v1_...",
+    verify=ssl.create_default_context(cafile="/etc/ssl/internal-ca.pem"),  # internal CA
+    timeout=30.0,
+    user_agent="cmdb-sync/2.1",       # shows up in Integra's API audit log
+)
+```
+
 ## Models
 
-`Integration`, `Stats` and `Meta` are forward-compatible: documented fields are
+`Integration`, `System`, `Stats` and `Meta` are forward-compatible: documented fields are
 typed attributes, and the full payload is always available via `.raw` (and
 `integration["any_field"]`), so new API fields never break your code.
 
@@ -80,8 +118,8 @@ try:
     c.integration("does-not-exist")
 except NotFoundError:
     ...
-except RateLimitError:
-    ...   # back off and retry
+except RateLimitError as e:
+    ...   # back off for e.retry_after seconds (None if the server gave none)
 except AuthError:
     ...   # bad/expired token
 ```

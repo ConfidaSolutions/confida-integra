@@ -24,10 +24,19 @@ class NotFoundError(APIError):
 
 
 class RateLimitError(APIError):
-    """429 — per-token rate limit exceeded."""
+    """429 — per-token rate limit exceeded.
+
+    ``retry_after`` is the server's ``Retry-After`` in seconds, or ``None`` when
+    the response did not carry one.
+    """
+
+    def __init__(self, status_code: int, message: str = "", retry_after: float | None = None):
+        super().__init__(status_code, message)
+        self.retry_after = retry_after
 
 
-def raise_for_status(status_code: int, detail: str = "") -> None:
+def raise_for_status(status_code: int, detail: str = "",
+                     retry_after: float | None = None) -> None:
     """Map an HTTP status to the appropriate exception (no-op for 2xx/304)."""
     if status_code < 400:
         return
@@ -36,5 +45,5 @@ def raise_for_status(status_code: int, detail: str = "") -> None:
     if status_code == 404:
         raise NotFoundError(status_code, detail or "not found")
     if status_code == 429:
-        raise RateLimitError(status_code, detail or "rate limit exceeded")
+        raise RateLimitError(status_code, detail or "rate limit exceeded", retry_after)
     raise APIError(status_code, detail)

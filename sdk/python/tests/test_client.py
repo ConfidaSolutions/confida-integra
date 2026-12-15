@@ -122,3 +122,107 @@ async def test_async_client():
     async with AsyncClient(BASE, token=TOKEN) as c:
         out = [i.id async for i in c.integrations()]
     assert out == ["z"]
+
+
+# ── systems, paging, missing, user agent, Retry-After ────────────────────────
+
+_SYSTEMS = [
+    {"name": "Peppi", "source": "openshift", "inbound_count": 2, "outbound_count": 1},
+    {"name": "SAP ERP", "source": "openshift", "inbound_count": 0, "outbound_count": 3},
+]
+
+
+@respx.mock
+def test_systems_list():
+    respx.get(f"{BASE}/api/v1/systems").mock(
+        return_value=httpx.Response(200, json={"data": _SYSTEMS, "generated_at": "t"}))
+    with Client(BASE, token=TOKEN) as c:
+        out = c.systems()
+    assert [s.name for s in out] == ["Peppi", "SAP ERP"]
+    assert out[1].outbound_count == 3
+    assert out[0].inbound_ids == []  # the list endpoint carries counts only
+
+
+@respx.mock
+def test_system_detail_escapes_the_name():
+    route = respx.get(f"{BASE}/api/v1/systems/SAP%20ERP%3F").mock(
+        return_value=httpx.Response(200, json={"data": {
+            "name": "SAP ERP?", "source": "openshift", "environments": ["production"],
+            "inbound_count": 0, "outbound_count": 1,
+            "inbound_ids": [], "outbound_ids": ["x1"]}, "generated_at": "t"}))
+    with Client(BASE, token=TOKEN) as c:
+        s = c.system("SAP ERP?")
+    assert route.called
+    assert s.outbound_ids == ["x1"]
+    assert s.environments == ["production"]
+
+
+@respx.mock
+def test_system_not_found():
+    respx.get(f"{BASE}/api/v1/systems/nope").mock(
+        return_value=httpx.Response(404, json={"detail": "System not found"}))
+    with Client(BASE, token=TOKEN) as c:
+        with pytest.raises(NotFoundError):
+            c.system("nope")
+
+
+@respx.mock
+def test_integrations_page_reports_totals_and_forwards_missing():
+    respx.get(f"{BASE}/api/v1/integrations").mock(
+        return_value=httpx.Response(200, json=_page([_node("a")], page=2, total_pages=3, total=51)))
+    with Client(BASE, token=TOKEN) as c:
+        p = c.integrations_page(page=2, missing=True, per_page=25)
+    assert [i.id for i in p.items] == ["a"]
+    assert (p.page, p.total_pages, p.total_items) == (2, 3, 51)
+    url = str(respx.calls.last.request.url)
+    assert "missing=true" in url and "page=2" in url and "per_page=25" in url
+
+
+@respx.mock
+def test_missing_false_is_sent_not_dropped():
+    respx.get(f"{BASE}/api/v1/integrations").mock(
+        return_value=httpx.Response(200, json=_page([])))
+    with Client(BASE, token=TOKEN) as c:
+        list(c.integrations(missing=False))
+    assert "missing=false" in str(respx.calls.last.request.url)
+
+
+@respx.mock
+def test_user_agent_default_and_override():
+    respx.get(f"{BASE}/api/v1/stats").mock(return_value=httpx.Response(
+        200, json={"data": {"total_integrations": 0}, "generated_at": "t"}))
+    with Client(BASE, token=TOKEN) as c:
+        c.stats()
+    assert respx.calls.last.request.headers["User-Agent"].startswith("confida-integra-client/")
+    with Client(BASE, token=TOKEN, user_agent="confida-integra-mcp/0.1.0") as c:
+        c.stats()
+    assert respx.calls.last.request.headers["User-Agent"] == "confida-integra-mcp/0.1.0"
+
+
+@respx.mock
+def test_rate_limit_carries_retry_after():
+    respx.get(f"{BASE}/api/v1/stats").mock(return_value=httpx.Response(
+        429, json={"detail": "slow down"}, headers={"Retry-After": "7"}))
+    respx.get(f"{BASE}/api/v1/meta").mock(return_value=httpx.Response(429))
+    with Client(BASE, token=TOKEN) as c:
+        with pytest.raises(RateLimitError) as ei:
+            c.stats()
+        assert ei.value.retry_after == 7.0
+        with pytest.raises(RateLimitError) as ei:
+            c.meta()
+        assert ei.value.retry_after is None
+
+
+@respx.mock
+async def test_async_systems_and_page():
+    respx.get(f"{BASE}/api/v1/systems").mock(
+        return_value=httpx.Response(200, json={"data": _SYSTEMS, "generated_at": "t"}))
+    respx.get(f"{BASE}/api/v1/systems/Peppi").mock(
+        return_value=httpx.Response(200, json={"data": {"name": "Peppi", "inbound_ids": ["a", "b"]},
+                                               "generated_at": "t"}))
+    respx.get(f"{BASE}/api/v1/integrations").mock(
+        return_value=httpx.Response(200, json=_page([_node("a")], total=1)))
+    async with AsyncClient(BASE, token=TOKEN) as c:
+        assert len(await c.systems()) == 2
+        assert (await c.system("Peppi")).inbound_ids == ["a", "b"]
+        assert (await c.integrations_page()).total_items == 1

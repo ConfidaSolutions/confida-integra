@@ -1,14 +1,22 @@
 """Sync and async clients for the Confida Integra northbound API."""
 from __future__ import annotations
 
-from typing import Any, AsyncIterator, Iterator
+import ssl
+from typing import Any, AsyncIterator, Iterator, Union
+from urllib.parse import quote
 
 import httpx
 
 from .exceptions import raise_for_status
-from .models import Integration, Meta, Stats
+from .models import Integration, Meta, Page, Stats, System
 
 _DEFAULT_TIMEOUT = 30.0
+_VERSION = "0.1.0"
+DEFAULT_USER_AGENT = f"confida-integra-client/{_VERSION}"
+
+# What httpx accepts for `verify`: a bool, or an SSLContext built for an
+# internal CA (``ssl.create_default_context(cafile=...)``).
+Verify = Union[bool, ssl.SSLContext]
 
 
 def _prepare_params(filters: dict[str, Any]) -> dict[str, Any]:
@@ -22,6 +30,9 @@ def _prepare_params(filters: dict[str, Any]) -> dict[str, Any]:
     for key in ("source", "system", "team"):
         if filters.get(key):
             params[key] = filters[key]
+    missing = filters.get("missing")
+    if missing is not None:
+        params["missing"] = "true" if missing else "false"
     fields = filters.get("fields")
     if fields:
         params["fields"] = ",".join(fields) if isinstance(fields, (list, tuple)) else fields
@@ -43,22 +54,61 @@ def _detail(resp: httpx.Response) -> str:
     try:
         body = resp.json()
         if isinstance(body, dict):
-            return body.get("detail") or body.get("error") or ""
+            return body.get("detail") or body.get("error") or body.get("message") or ""
     except Exception:
         pass
     return ""
 
 
+def _retry_after(resp: httpx.Response) -> float | None:
+    """The ``Retry-After`` header in seconds. The HTTP-date form is not used by
+    the API, so anything that is not a number reads as absent."""
+    value = resp.headers.get("Retry-After")
+    if not value:
+        return None
+    try:
+        return max(0.0, float(value))
+    except ValueError:
+        return None
+
+
+def _system_path(name: str) -> str:
+    # Every character is escaped, so a name with spaces, '?' or '#' reaches the
+    # server intact. A name containing '/' still cannot be fetched individually:
+    # the server decodes %2F before routing. Use systems() for those.
+    return "/api/v1/systems/" + quote(name, safe="")
+
+
 class _Base:
-    def __init__(self, base_url: str, token: str, *, verify: bool = True,
-                 timeout: float = _DEFAULT_TIMEOUT):
+    def __init__(self, base_url: str, token: str, *, verify: Verify = True,
+                 timeout: float = _DEFAULT_TIMEOUT, user_agent: str = DEFAULT_USER_AGENT):
         if not token:
             raise ValueError("an API token is required")
         self._base_url = base_url.rstrip("/")
-        self._headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
+        self._headers = {
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/json",
+            "User-Agent": user_agent or DEFAULT_USER_AGENT,
+        }
         self._verify = verify
         self._timeout = timeout
         self._etag: dict[str, tuple[str, Any]] = {}
+
+    def _before(self, path: str, params: dict[str, Any]) -> tuple[str, dict[str, str]]:
+        key = _cache_key(path, params)
+        cached = self._etag.get(key)
+        return key, ({"If-None-Match": cached[0]} if cached else {})
+
+    def _after(self, key: str, resp: httpx.Response) -> Any:
+        cached = self._etag.get(key)
+        if resp.status_code == 304 and cached:
+            return cached[1]
+        raise_for_status(resp.status_code, _detail(resp), _retry_after(resp))
+        body = resp.json()
+        etag = resp.headers.get("ETag")
+        if etag:
+            self._etag[key] = (etag, body)
+        return body
 
 
 class Client(_Base):
@@ -85,20 +135,9 @@ class Client(_Base):
 
     def _get(self, path: str, params: dict[str, Any] | None = None) -> Any:
         params = params or {}
-        key = _cache_key(path, params)
-        headers = {}
-        cached = self._etag.get(key)
-        if cached:
-            headers["If-None-Match"] = cached[0]
+        key, headers = self._before(path, params)
         resp = self._client.get(path, params=params, headers=headers)
-        if resp.status_code == 304 and cached:
-            return cached[1]
-        raise_for_status(resp.status_code, _detail(resp))
-        body = resp.json()
-        etag = resp.headers.get("ETag")
-        if etag:
-            self._etag[key] = (etag, body)
-        return body
+        return self._after(key, resp)
 
     def integrations(self, **filters: Any) -> Iterator[Integration]:
         """Yield every integration matching the filters, auto-paginating."""
@@ -114,9 +153,25 @@ class Client(_Base):
                 break
             page += 1
 
+    def integrations_page(self, page: int = 1, **filters: Any) -> Page:
+        """One page of integrations, with the totals the API reported."""
+        params = _prepare_params({**filters, "page": page})
+        return Page.from_envelope(self._get("/api/v1/integrations", params))
+
     def integration(self, integration_id: str) -> Integration:
-        env = self._get(f"/api/v1/integrations/{integration_id}")
+        env = self._get(f"/api/v1/integrations/{quote(integration_id, safe='')}")
         return Integration.from_dict(env["data"])
+
+    def systems(self) -> list[System]:
+        """Every system that appears as a source or destination of an integration."""
+        return [System.from_dict(s) for s in self._get("/api/v1/systems").get("data", [])]
+
+    def system(self, name: str) -> System:
+        """One system, with the ids of its inbound and outbound integrations.
+
+        The name match is case-insensitive. Raises NotFoundError when no
+        integration names it."""
+        return System.from_dict(self._get(_system_path(name))["data"])
 
     def stats(self) -> Stats:
         return Stats.from_dict(self._get("/api/v1/stats")["data"])
@@ -144,20 +199,9 @@ class AsyncClient(_Base):
 
     async def _get(self, path: str, params: dict[str, Any] | None = None) -> Any:
         params = params or {}
-        key = _cache_key(path, params)
-        headers = {}
-        cached = self._etag.get(key)
-        if cached:
-            headers["If-None-Match"] = cached[0]
+        key, headers = self._before(path, params)
         resp = await self._client.get(path, params=params, headers=headers)
-        if resp.status_code == 304 and cached:
-            return cached[1]
-        raise_for_status(resp.status_code, _detail(resp))
-        body = resp.json()
-        etag = resp.headers.get("ETag")
-        if etag:
-            self._etag[key] = (etag, body)
-        return body
+        return self._after(key, resp)
 
     async def integrations(self, **filters: Any) -> AsyncIterator[Integration]:
         params = _prepare_params(filters)
@@ -172,9 +216,19 @@ class AsyncClient(_Base):
                 break
             page += 1
 
+    async def integrations_page(self, page: int = 1, **filters: Any) -> Page:
+        params = _prepare_params({**filters, "page": page})
+        return Page.from_envelope(await self._get("/api/v1/integrations", params))
+
     async def integration(self, integration_id: str) -> Integration:
-        env = await self._get(f"/api/v1/integrations/{integration_id}")
+        env = await self._get(f"/api/v1/integrations/{quote(integration_id, safe='')}")
         return Integration.from_dict(env["data"])
+
+    async def systems(self) -> list[System]:
+        return [System.from_dict(s) for s in (await self._get("/api/v1/systems")).get("data", [])]
+
+    async def system(self, name: str) -> System:
+        return System.from_dict((await self._get(_system_path(name)))["data"])
 
     async def stats(self) -> Stats:
         return Stats.from_dict((await self._get("/api/v1/stats"))["data"])

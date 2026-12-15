@@ -1,7 +1,7 @@
 """confida-integra-client — Python client for the Confida Integra northbound API."""
 from __future__ import annotations
 
-from .client import AsyncClient, Client
+from .client import _VERSION, DEFAULT_USER_AGENT, AsyncClient, Client
 from .exceptions import (
     APIError,
     AuthError,
@@ -9,14 +9,17 @@ from .exceptions import (
     NotFoundError,
     RateLimitError,
 )
-from .models import Integration, Meta, Stats
+from .models import Integration, Meta, Page, Stats, System
 
-__version__ = "0.1.0"
+__version__ = _VERSION
 
 __all__ = [
     "Client",
     "AsyncClient",
+    "DEFAULT_USER_AGENT",
     "Integration",
+    "Page",
+    "System",
     "Stats",
     "Meta",
     "ConfidaError",

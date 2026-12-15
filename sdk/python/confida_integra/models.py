@@ -90,3 +90,52 @@ class Meta:
         known = {f.name for f in fields(cls)} - {"raw"}
         kwargs = {k: d[k] for k in known if k in d and d[k] is not None}
         return cls(**kwargs, raw=dict(d))
+
+
+@dataclass
+class System:
+    """One system as the northbound API aggregates it from integration endpoints.
+
+    ``inbound_ids`` and ``outbound_ids`` are filled only by
+    :meth:`Client.system`; the list endpoint carries counts alone.
+    """
+
+    name: str = ""
+    source: str = ""
+    environments: list[str] = field(default_factory=list)
+    inbound_count: int = 0
+    outbound_count: int = 0
+    inbound_ids: list[str] = field(default_factory=list)
+    outbound_ids: list[str] = field(default_factory=list)
+    raw: dict[str, Any] = field(default_factory=dict, repr=False)
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> "System":
+        known = {f.name for f in fields(cls)} - {"raw"}
+        kwargs = {k: d[k] for k in known if k in d and d[k] is not None}
+        return cls(**kwargs, raw=dict(d))
+
+
+@dataclass
+class Page:
+    """One page of integrations, with the paging the API reported."""
+
+    items: list[Integration] = field(default_factory=list)
+    page: int = 1
+    per_page: int = 0
+    total_items: int = 0
+    total_pages: int = 1
+    generated_at: str = ""
+
+    @classmethod
+    def from_envelope(cls, env: dict[str, Any]) -> "Page":
+        pg = env.get("pagination") or {}
+        items = [Integration.from_dict(i) for i in env.get("data", [])]
+        return cls(
+            items=items,
+            page=pg.get("page", 1),
+            per_page=pg.get("per_page", len(items)),
+            total_items=pg.get("total_items", len(items)),
+            total_pages=pg.get("total_pages", 1),
+            generated_at=env.get("generated_at", ""),
+        )
