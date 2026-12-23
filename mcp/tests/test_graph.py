@@ -61,3 +61,37 @@ def test_budget_spent_exactly_at_the_last_level_is_not_truncated():
 def test_unknown_root_reaches_nothing():
     t = traverse(E, "nope", "both", 3, 50)
     assert t.levels == [] and not t.truncated
+
+
+# ── trim: cutting a server-side walk to the adapter's budget ────────────────
+
+def _lv(depth, systems, *edges):
+    from confida_integra_mcp.graph import Level
+    return Level(depth=depth, systems=list(systems),
+                 integrations=[{"id": i, "source_system": s, "destination_system": d}
+                               for i, s, d in edges])
+
+
+def test_trim_within_budget_keeps_everything():
+    from confida_integra_mcp.graph import trim
+    levels = [_lv(1, ["B", "C"], ("1", "A", "B"), ("2", "A", "C")), _lv(2, ["D"], ("3", "B", "D"))]
+    t = trim(levels, "A", 10, False)
+    assert [lv.systems for lv in t.levels] == [["B", "C"], ["D"]] and not t.truncated
+    assert trim(levels, "A", 10, True).truncated        # the server's own cut is passed on
+
+
+def test_trim_cuts_a_level_and_its_systems():
+    from confida_integra_mcp.graph import trim
+    levels = [_lv(1, ["B", "C"], ("1", "A", "B"), ("2", "a", "C")), _lv(2, ["D"], ("3", "B", "D"))]
+    t = trim(levels, "A", 1, False)
+    assert len(t.levels) == 1 and t.levels[0].systems == ["B"] and t.truncated
+    assert [r["id"] for r in t.levels[0].integrations] == ["1"]
+
+
+def test_trim_budget_met_exactly():
+    from confida_integra_mcp.graph import trim
+    one = [_lv(1, ["B", "C"], ("1", "A", "B"), ("2", "A", "C"))]
+    assert not trim(one, "A", 2, False).truncated
+    more = one + [_lv(2, ["D"], ("3", "B", "D"))]
+    t = trim(more, "A", 2, False)
+    assert t.truncated and len(t.levels) == 1

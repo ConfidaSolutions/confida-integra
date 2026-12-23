@@ -26,11 +26,17 @@ _EMAIL = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
 _SPACE = re.compile(r"\s+")
 
 # Fields requested from the API for list-style results. `extra` is needed for
-# criticality: the API's `fields` projection only keeps top-level keys.
+# criticality: API 1.0's `fields` projection only keeps top-level keys.
 # `data_model_name` is fetched for searching but not shown.
 COMPACT_FIELDS = (
     "id", "name", "source_system", "destination_system", "protocol",
     "environment", "status", "owner", "missing_since", "data_model_name", "extra",
+)
+# API 1.1 takes dotted names and searches on the server, so only what is
+# shown is fetched.
+COMPACT_FIELDS_1_1 = (
+    "id", "name", "source_system", "destination_system", "protocol",
+    "environment", "status", "owner", "missing_since", "extra.criticality",
 )
 SHOWN_FIELDS = (
     "id", "name", "source_system", "destination_system", "protocol",

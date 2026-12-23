@@ -107,6 +107,9 @@ class System:
     outbound_count: int = 0
     inbound_ids: list[str] = field(default_factory=list)
     outbound_ids: list[str] = field(default_factory=list)
+    #: True for a system the register knows but no integration touches
+    #: (API 1.1, listed only with ``include_standalone=True``).
+    standalone: bool = False
     raw: dict[str, Any] = field(default_factory=dict, repr=False)
 
     @classmethod
@@ -139,3 +142,45 @@ class Page:
             total_pages=pg.get("total_pages", 1),
             generated_at=env.get("generated_at", ""),
         )
+
+
+@dataclass
+class DependencyLevel:
+    """The systems first reached at one depth, and the integrations that led there."""
+
+    depth: int = 0
+    systems: list[str] = field(default_factory=list)
+    integration_ids: list[str] = field(default_factory=list)
+    #: Filled only when ``fields`` was passed to :meth:`Client.dependencies`.
+    integrations: list[Integration] = field(default_factory=list)
+
+
+@dataclass
+class Dependencies:
+    """What a system feeds (downstream) or depends on (upstream). API 1.1."""
+
+    root: str = ""
+    direction: str = "downstream"
+    depth: int = 1
+    levels: list[DependencyLevel] = field(default_factory=list)
+    #: True when the server's item cap cut the walk short.
+    truncated: bool = False
+    generated_at: str = ""
+
+    @classmethod
+    def from_envelope(cls, env: dict[str, Any]) -> "Dependencies":
+        d = env.get("data") or {}
+        levels = [DependencyLevel(
+            depth=lv.get("depth", 0),
+            systems=list(lv.get("systems") or []),
+            integration_ids=list(lv.get("integration_ids") or []),
+            integrations=[Integration.from_dict(i) for i in lv.get("integrations") or []],
+        ) for lv in d.get("levels") or []]
+        return cls(root=d.get("root", ""), direction=d.get("direction", "downstream"),
+                   depth=d.get("depth", 1), levels=levels,
+                   truncated=bool(d.get("truncated")), generated_at=env.get("generated_at", ""))
+
+    @property
+    def systems(self) -> list[str]:
+        """Every system reached, nearest first."""
+        return [s for lv in self.levels for s in lv.systems]

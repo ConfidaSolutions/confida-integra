@@ -9,7 +9,7 @@ from .exceptions import (
     NotFoundError,
     RateLimitError,
 )
-from .models import Integration, Meta, Page, Stats, System
+from .models import Dependencies, DependencyLevel, Integration, Meta, Page, Stats, System
 
 __version__ = _VERSION
 
@@ -20,6 +20,8 @@ __all__ = [
     "Integration",
     "Page",
     "System",
+    "Dependencies",
+    "DependencyLevel",
     "Stats",
     "Meta",
     "ConfidaError",

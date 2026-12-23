@@ -2,13 +2,13 @@
 from __future__ import annotations
 
 import ssl
-from typing import Any, AsyncIterator, Iterator, Union
+from typing import Any, AsyncIterator, Iterator, Optional, Union
 from urllib.parse import quote
 
 import httpx
 
 from .exceptions import raise_for_status
-from .models import Integration, Meta, Page, Stats, System
+from .models import Dependencies, Integration, Meta, Page, Stats, System
 
 _DEFAULT_TIMEOUT = 30.0
 _VERSION = "0.1.0"
@@ -27,7 +27,7 @@ def _prepare_params(filters: dict[str, Any]) -> dict[str, Any]:
         if v is None:
             continue
         params[key] = list(v) if isinstance(v, (list, tuple, set)) else [v]
-    for key in ("source", "system", "team"):
+    for key in ("source", "system", "team", "q"):
         if filters.get(key):
             params[key] = filters[key]
     missing = filters.get("missing")
@@ -43,6 +43,23 @@ def _prepare_params(filters: dict[str, Any]) -> dict[str, Any]:
         params["per_page"] = filters["per_page"]
     if filters.get("page"):
         params["page"] = filters["page"]
+    return params
+
+
+def _systems_params(q: Optional[str], include_standalone: bool) -> dict[str, Any]:
+    params: dict[str, Any] = {}
+    if q:
+        params["q"] = q
+    if include_standalone:
+        params["include"] = "standalone"
+    return params
+
+
+def _dependency_params(direction: str, depth: int, env: Any, status: Any,
+                       fields: Any) -> dict[str, Any]:
+    params = _prepare_params({"env": env, "status": status, "fields": fields})
+    params["direction"] = direction
+    params["depth"] = depth
     return params
 
 
@@ -162,9 +179,15 @@ class Client(_Base):
         env = self._get(f"/api/v1/integrations/{quote(integration_id, safe='')}")
         return Integration.from_dict(env["data"])
 
-    def systems(self) -> list[System]:
-        """Every system that appears as a source or destination of an integration."""
-        return [System.from_dict(s) for s in self._get("/api/v1/systems").get("data", [])]
+    def systems(self, *, q: Optional[str] = None,
+                include_standalone: bool = False) -> list[System]:
+        """Every system that appears as a source or destination of an integration.
+
+        ``q`` keeps the systems whose name contains every word of it, and
+        ``include_standalone`` adds systems no integration touches. Both need
+        API 1.1; an older server ignores them."""
+        env = self._get("/api/v1/systems", _systems_params(q, include_standalone))
+        return [System.from_dict(s) for s in env.get("data", [])]
 
     def system(self, name: str) -> System:
         """One system, with the ids of its inbound and outbound integrations.
@@ -172,6 +195,17 @@ class Client(_Base):
         The name match is case-insensitive. Raises NotFoundError when no
         integration names it."""
         return System.from_dict(self._get(_system_path(name))["data"])
+
+    def dependencies(self, name: str, *, direction: str = "downstream", depth: int = 1,
+                     env: Any = None, status: Any = None, fields: Any = None) -> Dependencies:
+        """The systems ``name`` feeds (``downstream``), depends on (``upstream``)
+        or ``both``, up to ``depth`` hops (1-5). Needs API 1.1.
+
+        Deprecated integrations are not walked unless ``status`` names them.
+        Pass ``fields`` to get the integration records as well as their ids."""
+        return Dependencies.from_envelope(self._get(
+            _system_path(name) + "/dependencies",
+            _dependency_params(direction, depth, env, status, fields)))
 
     def stats(self) -> Stats:
         return Stats.from_dict(self._get("/api/v1/stats")["data"])
@@ -224,11 +258,20 @@ class AsyncClient(_Base):
         env = await self._get(f"/api/v1/integrations/{quote(integration_id, safe='')}")
         return Integration.from_dict(env["data"])
 
-    async def systems(self) -> list[System]:
-        return [System.from_dict(s) for s in (await self._get("/api/v1/systems")).get("data", [])]
+    async def systems(self, *, q: Optional[str] = None,
+                      include_standalone: bool = False) -> list[System]:
+        env = await self._get("/api/v1/systems", _systems_params(q, include_standalone))
+        return [System.from_dict(s) for s in env.get("data", [])]
 
     async def system(self, name: str) -> System:
         return System.from_dict((await self._get(_system_path(name)))["data"])
+
+    async def dependencies(self, name: str, *, direction: str = "downstream", depth: int = 1,
+                           env: Any = None, status: Any = None,
+                           fields: Any = None) -> Dependencies:
+        return Dependencies.from_envelope(await self._get(
+            _system_path(name) + "/dependencies",
+            _dependency_params(direction, depth, env, status, fields)))
 
     async def stats(self) -> Stats:
         return Stats.from_dict((await self._get("/api/v1/stats"))["data"])

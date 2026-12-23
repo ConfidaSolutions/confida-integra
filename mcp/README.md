@@ -158,14 +158,13 @@ that is settled.
 
 ## Limitations
 
-- **Search happens in the adapter.** The API has no free-text search yet, so
-  `find_systems` and the `query` of `list_integrations` fetch the filtered set
-  and match it locally. This is fine for registers of a few thousand
-  integrations.
-- **Dependencies are traversed in the adapter,** from one paged fetch of the
-  register.
-- **Systems come from integrations.** A system that no integration names yet
-  is not found.
+- **An older Integra does less of the work.** The adapter reads the API
+  version at start. Against API 1.1 the server searches and walks
+  dependencies, and systems that no integration names yet are found as well.
+  Against API 1.0 the adapter searches and walks dependencies itself, from one
+  paged fetch of the register, which is fine for a few thousand integrations;
+  a system with no integrations is not found. The answers are otherwise the
+  same.
 - **No history.** "When did this disappear" can be answered only as far as
   `missing_since` goes.
 

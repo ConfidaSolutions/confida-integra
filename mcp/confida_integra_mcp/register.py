@@ -22,7 +22,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from . import USER_AGENT
 from .config import Config
-from .graph import Direction, traverse
+from .graph import Direction, Level, traverse, trim
 from .models import (
     Dependencies,
     DependencyLevel,
@@ -37,6 +37,7 @@ from .models import (
 )
 from .records import (
     COMPACT_FIELDS,
+    COMPACT_FIELDS_1_1,
     compact,
     full,
     importance,
@@ -132,8 +133,25 @@ class Register:
         self._meta = (now, info)
         return info
 
+    async def _has(self, major: int, minor: int) -> bool:
+        """Whether the server's API is at least this version (from the cached /meta).
+
+        API 1.1 added search, dotted field names, standalone systems and the
+        dependencies endpoint; against 1.0 the adapter does that work itself."""
+        try:
+            got = tuple(int(p) for p in (await self.info()).api_version.split(".")[:2])
+        except (ValueError, AttributeError):
+            return False
+        return got >= (major, minor)
+
+    async def _fields(self) -> list[str]:
+        return list(COMPACT_FIELDS_1_1 if await self._has(1, 1) else COMPACT_FIELDS)
+
     async def _systems(self) -> list[SystemSummary]:
-        systems = await self._call(lambda: self._api().systems())
+        # From 1.1 the register's systems without integrations are listed too,
+        # so "is there a system called X" gets a true answer.
+        standalone = await self._has(1, 1)
+        systems = await self._call(lambda: self._api().systems(include_standalone=standalone))
         # The list endpoint carries no environments; None says "not known"
         # rather than an empty list a model would read as "none".
         return [SystemSummary(name=s.name, environments=list(s.environments) or None,
@@ -142,9 +160,10 @@ class Register:
 
     async def _all(self, **filters: Any) -> list[dict[str, Any]]:
         """Every integration matching the filters, as raw dicts with the compact fields."""
+        fields = await self._fields()
+
         async def fetch() -> list[dict[str, Any]]:
-            return [i.raw async for i in
-                    self._api().integrations(fields=list(COMPACT_FIELDS), **filters)]
+            return [i.raw async for i in self._api().integrations(fields=fields, **filters)]
         return await self._call(fetch)
 
     def _summary(self, node: dict[str, Any]) -> IntegrationSummary:
@@ -214,16 +233,22 @@ class Register:
         filters = {k: v for k, v in filters.items() if v not in (None, [], "")}
         size = min(PAGE_SIZE, self.cfg.max_items)
 
-        if query and query.strip():
-            # The API has no free-text search yet (F127): fetch the filtered set
-            # and match and page it here.
+        fields = await self._fields()
+        searching = bool(query and query.strip())
+        if searching and await self._has(1, 1):
+            filters["q"] = query.strip()
+            searching = False
+
+        if searching:
+            # API 1.0 has no free-text search: fetch the filtered set and
+            # match and page it here.
             nodes = [n for n in await self._all(**filters) if matches_query(searchable(n), query)]
             total = len(nodes)
             total_pages = max(1, -(-total // size))
             items = nodes[(page - 1) * size: page * size]
         else:
             p = await self._call(lambda: self._api().integrations_page(
-                page=page, per_page=size, fields=list(COMPACT_FIELDS), **filters))
+                page=page, per_page=size, fields=fields, **filters))
             total, total_pages = p.total_items, p.total_pages
             items = [i.raw for i in p.items]
 
@@ -253,11 +278,28 @@ class Register:
                            env: Optional[list[str]], include_deprecated: bool) -> Dependencies:
         info = await self.info()
         root = await self._resolve(system)
-        nodes = await self._all(env=env or None)
-        if not include_deprecated:
-            nodes = [n for n in nodes if (n.get("status") or "") != "deprecated"]
-        nodes.sort(key=lambda n: importance(compact(n, personal=True)))
-        t = traverse(nodes, root.name, direction, depth, self.cfg.max_items)
+        by_importance = lambda n: importance(compact(n, personal=True))  # noqa: E731
+        if await self._has(1, 1):
+            fields = await self._fields()
+            status = ["active", "stale", "deprecated"] if include_deprecated else None
+            try:
+                d = await self._call(lambda: self._api().dependencies(
+                    root.name, direction=direction, depth=depth, env=env or None,
+                    status=status, fields=fields))
+            except NotFoundError:
+                raise ToolError(f"No system is named {root.name!r} in the register. "
+                                "Call find_systems to look up the exact name.") from None
+            walked = [Level(depth=lv.depth, systems=lv.systems,
+                            integrations=sorted((i.raw for i in lv.integrations),
+                                                key=by_importance))
+                      for lv in d.levels]
+            t = trim(walked, root.name, self.cfg.max_items, d.truncated)
+        else:
+            nodes = await self._all(env=env or None)
+            if not include_deprecated:
+                nodes = [n for n in nodes if (n.get("status") or "") != "deprecated"]
+            nodes.sort(key=by_importance)
+            t = traverse(nodes, root.name, direction, depth, self.cfg.max_items)
         levels = [DependencyLevel(depth=lv.depth, systems=lv.systems,
                                   integrations=[self._summary(n) for n in lv.integrations])
                   for lv in t.levels]

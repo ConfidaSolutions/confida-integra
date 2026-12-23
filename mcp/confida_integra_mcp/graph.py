@@ -1,8 +1,10 @@
 """Dependency traversal over integration records.
 
-Until the API has a dependencies endpoint (F128), the adapter walks the graph
-itself from one bulk fetch. Breadth-first: each system appears at the first
-depth it is reached, so cycles terminate and the shortest path wins.
+Against API 1.0, which has no dependencies endpoint, the adapter walks the
+graph itself from one bulk fetch (``traverse``). Against API 1.1 the server
+does the walk and the adapter only cuts the answer to its own item budget
+(``trim``). The two give the same result. Breadth-first: each system appears
+at the first depth it is reached, so cycles terminate and the shortest path wins.
 
 Direction, from the root system's point of view:
 
@@ -101,3 +103,33 @@ def _more_to_find(records: list[dict[str, Any]], frontier: set[str], seen: set[s
         if direction in ("upstream", "both") and kd in frontier and ks and ks not in seen:
             return True
     return False
+
+
+def trim(levels: list[Level], root: str, max_items: int, server_truncated: bool) -> Traversal:
+    """Cut a server-side walk to ``max_items`` integrations, as ``traverse`` would.
+
+    ``levels`` come from the API's dependencies endpoint, each with its
+    integrations already in the order they should be kept. The level that
+    exceeds the budget is cut, keeps only the systems its remaining
+    integrations reach, and ends the result.
+    """
+    result = Traversal(root=root)
+    budget = max_items
+    for i, lv in enumerate(levels):
+        if len(lv.integrations) > budget:
+            kept = lv.integrations[:budget]
+            ends = {_key(r.get(f) or "") for r in kept
+                    for f in ("source_system", "destination_system")}
+            result.levels.append(Level(depth=lv.depth,
+                                       systems=[s for s in lv.systems if _key(s) in ends],
+                                       integrations=kept))
+            result.truncated = True
+            return result
+        result.levels.append(lv)
+        budget -= len(lv.integrations)
+        if budget <= 0:
+            # The budget ran out exactly: truncated only if more was found.
+            result.truncated = i + 1 < len(levels) or server_truncated
+            return result
+    result.truncated = server_truncated
+    return result

@@ -226,3 +226,70 @@ async def test_async_systems_and_page():
         assert len(await c.systems()) == 2
         assert (await c.system("Peppi")).inbound_ids == ["a", "b"]
         assert (await c.integrations_page()).total_items == 1
+
+
+# ── API 1.1: search, standalone systems, dependencies ───────────────────────
+
+@respx.mock
+def test_q_is_forwarded_to_integrations_and_systems():
+    respx.get(f"{BASE}/api/v1/integrations").mock(
+        return_value=httpx.Response(200, json=_page([_node("x1")])))
+    respx.get(f"{BASE}/api/v1/systems").mock(return_value=httpx.Response(200, json={
+        "data": [{"name": "Lonely VM", "source": "proxmox", "inbound_count": 0,
+                  "outbound_count": 0, "standalone": True}], "generated_at": "t"}))
+    with Client(BASE, token=TOKEN) as c:
+        list(c.integrations(q="student register"))
+        assert respx.calls.last.request.url.params["q"] == "student register"
+        systems = c.systems(q="lonely", include_standalone=True)
+        params = respx.calls.last.request.url.params
+        assert params["q"] == "lonely" and params["include"] == "standalone"
+        assert systems[0].standalone is True
+        c.systems()
+        assert "include" not in respx.calls.last.request.url.params
+
+
+def _deps():
+    return {"data": {"root": "Student Register", "direction": "downstream", "depth": 2,
+                     "levels": [
+                         {"depth": 1, "systems": ["Moodle", "Peppi"], "integration_ids": ["a", "b"],
+                          "integrations": [_node("a"), _node("b")]},
+                         {"depth": 2, "systems": ["Data Warehouse"], "integration_ids": ["c"]}],
+                     "truncated": True},
+            "generated_at": "2026-12-23T00:00:00Z"}
+
+
+@respx.mock
+def test_dependencies():
+    route = respx.get(f"{BASE}/api/v1/systems/Student%20Register/dependencies").mock(
+        return_value=httpx.Response(200, json=_deps()))
+    with Client(BASE, token=TOKEN) as c:
+        d = c.dependencies("Student Register", direction="downstream", depth=2,
+                           env=["production", "qa"], status="active",
+                           fields=["id", "extra.criticality"])
+    assert route.called
+    url = str(respx.calls.last.request.url)
+    for part in ("direction=downstream", "depth=2", "env=production", "env=qa",
+                 "status=active", "fields=id%2Cextra.criticality"):
+        assert part in url
+    assert d.root == "Student Register" and d.truncated and d.depth == 2
+    assert d.systems == ["Moodle", "Peppi", "Data Warehouse"]
+    assert d.levels[0].integration_ids == ["a", "b"]
+    assert d.levels[0].integrations[1].id == "b" and d.levels[1].integrations == []
+
+
+@respx.mock
+def test_dependencies_unknown_system():
+    respx.get(f"{BASE}/api/v1/systems/nope/dependencies").mock(
+        return_value=httpx.Response(404, json={"detail": "System not found"}))
+    with Client(BASE, token=TOKEN) as c, pytest.raises(NotFoundError):
+        c.dependencies("nope")
+
+
+@pytest.mark.asyncio
+async def test_async_dependencies():
+    with respx.mock:
+        respx.get(f"{BASE}/api/v1/systems/Peppi/dependencies").mock(
+            return_value=httpx.Response(200, json=_deps()))
+        async with AsyncClient(BASE, token=TOKEN) as c:
+            d = await c.dependencies("Peppi", direction="both")
+        assert "direction=both" in str(respx.calls.last.request.url) and len(d.levels) == 2

@@ -21,8 +21,14 @@ versioning follows [Semantic Versioning](https://semver.org/) as scoped in
   carries its data source and flags demo data; results are bounded; owner
   e-mail addresses and data owners are withheld unless switched on; field
   values are sanitised and described to the model as data, not instructions.
-  Works with any Integra 0.9.5 or later: search and dependency traversal run in
-  the adapter. Requires Python 3.10.
+  Works with any Integra 0.9.5 or later: against API 1.0, search and
+  dependency traversal run in the adapter; against API 1.1 the server does
+  both, and systems without integrations are found too. Requires Python 3.10.
+- **Northbound API 1.1 in `spec/openapi.yaml`:** the `q` search parameter on
+  `/integrations` and dotted names in `fields` (`extra.criticality`). Additive.
+- **Python SDK, for API 1.1:** the `q` filter; `systems(q=, include_standalone=)`
+  and `System.standalone`; `dependencies(name, direction=, depth=, env=,
+  status=, fields=)` with the `Dependencies` and `DependencyLevel` models.
 - **Python SDK:** `systems()` and `system(name)`, with a `System` model;
   `integrations_page()`, returning a `Page` with the API's totals; the
   `missing` filter; a `user_agent` option, so a consumer is named in
@@ -44,6 +50,8 @@ versioning follows [Semantic Versioning](https://semver.org/) as scoped in
 - SDK: the `missing` filter was silently dropped instead of sent; the README
   called the `system` filter a substring match, but the API matches the exact
   name, case-insensitively.
+- `spec/openapi.yaml` described the `system` filter as a substring match too;
+  it is an exact, case-insensitive name match.
 - `spec/integration-node.schema.json` described `id` as a fingerprint of five
   attributes; it is seven — the namespace locator and `org` were missing.
   `kubernetes` added to the `source` examples.

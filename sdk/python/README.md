@@ -59,9 +59,11 @@ c.integrations(
     source="proxmox",
     system="crm",                 # exact name (case-insensitive) on source or destination
     team="integration",           # exact match on owner
+    q="student register",         # every word, in names, protocol, owner or data model (API 1.1)
     missing=True,                 # only integrations no source currently observes
     updated_since=datetime(2026, 6, 1, tzinfo=timezone.utc),  # or an RFC3339 str
-    fields=["id", "source_system", "destination_system", "status"],
+    fields=["id", "source_system", "destination_system", "status",
+            "extra.criticality"],  # a dotted name keeps one nested key (API 1.1)
     per_page=200,
 )
 ```
@@ -86,8 +88,27 @@ print(s.environments, s.inbound_ids, s.outbound_ids)
 ```
 
 Systems are derived from integration endpoints, so a system with no
-integrations does not appear. A name containing `/` cannot be fetched with
-`system()`; find it in `systems()` instead.
+integrations appears only when asked for. A name containing `/` cannot be
+fetched with `system()`; find it in `systems()` instead.
+
+With API 1.1 (`c.meta().api_version`):
+
+```python
+c.systems(q="sap")                     # name contains every word
+c.systems(include_standalone=True)     # also systems no integration touches (s.standalone)
+
+d = c.dependencies("Student Register", direction="downstream", depth=2,
+                   env="production", fields=["id", "extra.criticality"])
+for level in d.levels:                 # each system at the first depth it is reached
+    print(level.depth, level.systems, level.integration_ids)
+print(d.truncated)                     # True when the server's item cap cut the walk
+```
+
+`direction` is `downstream` (what the system feeds), `upstream` (what it
+depends on) or `both`; `depth` is 1 to 5. Deprecated integrations are walked
+only when `status` names them. Without `fields`, a level has ids only. An API
+1.0 server ignores `q` and `include_standalone`, and `dependencies()` raises
+`NotFoundError`.
 
 ## Connection options
 
@@ -105,7 +126,7 @@ Client(
 
 ## Models
 
-`Integration`, `System`, `Stats` and `Meta` are forward-compatible: documented fields are
+`Integration`, `System`, `Dependencies`, `Stats` and `Meta` are forward-compatible: documented fields are
 typed attributes, and the full payload is always available via `.raw` (and
 `integration["any_field"]`), so new API fields never break your code.
 

@@ -52,7 +52,8 @@ at which point the API is declared stable for the published support window.
 
 ## Currently outside the public contract
 
-- **`/systems` endpoints.** They exist on the product but are intentionally not
+- **`/systems` endpoints,** including `/systems/{name}/dependencies` (API 1.1).
+  They exist on the product but are intentionally not
   part of this public contract yet. They will be added as an **additive MINOR**
   bump once the system data model is finalised for external consumers. Until
   then, do not depend on `/api/v1/systems*` shapes from this repository.

@@ -259,3 +259,70 @@ async def test_timeout(cfg, sleeps):
 async def test_user_agent_identifies_the_adapter(fake, register):
     await register.overview()
     assert fake.last_request.headers["User-Agent"].startswith("confida-integra-mcp/")
+
+
+# ── API 1.0 and 1.1 ─────────────────────────────────────────────────────────
+# Every test above runs against both. These pin down which side does the work.
+
+async def test_search_and_walk_happen_where_the_api_allows(fake, register):
+    await register.list_integrations(query="peppi", page=1)
+    if fake.v11:
+        assert fake.last_request.url.params["q"] == "peppi"
+        assert "extra.criticality" in fake.last_request.url.params["fields"]
+    else:
+        assert "q" not in fake.last_request.url.params
+    fake.calls.clear()
+    await register.dependencies("Student Register", "downstream", 2, ["production"], True)
+    if fake.v11:
+        assert fake.calls.count("dependencies") == 1 and "integrations" not in fake.calls
+        p = fake.last_request.url.params
+        assert p["direction"] == "downstream" and p["depth"] == "2" and p["env"] == "production"
+        assert p.get_list("status") == ["active", "stale", "deprecated"]
+    else:
+        assert "dependencies" not in fake.calls and "integrations" in fake.calls
+
+
+async def test_standalone_systems_are_found_from_1_1(fake, register):
+    fake.standalone = [{"name": "Lonely VM", "source": "proxmox"}]
+    r = await register.find_systems("lonely", 20)
+    if not fake.v11:
+        assert r.total_matches == 0
+        return
+    assert [s.name for s in r.systems] == ["Lonely VM"] and r.systems[0].inbound_count == 0
+    v = await register.get_system("lonely vm", None)
+    assert v.inbound == [] and v.outbound == []
+    d = await register.dependencies("Lonely VM", "both", 3, None, False)
+    assert d.levels == [] and "No dependencies found for Lonely VM" in d.hint
+
+
+async def test_unreadable_api_version_falls_back_to_1_0_behaviour(fake, register):
+    fake.api_version = "next"
+    r = await register.list_integrations(query="peppi", page=1)
+    assert r.total_items == 4 and "dependencies" not in fake.calls
+
+
+async def test_both_api_versions_give_the_same_dependencies(sleeps):
+    """The design's requirement (section 8): the adapter's own walk and the
+    server's, cut to the adapter's budget, are indistinguishable."""
+    from conftest import DATASET, FakeIntegra
+
+    async def run(version, **kw):
+        f = FakeIntegra([dict(n, extra=dict(n["extra"])) for n in DATASET], api_version=version)
+        with respx.mock(assert_all_called=False) as router:
+            f.install(router)
+            r = Register(Config(url=BASE, token=TOKEN, max_items=kw.pop("max_items")), sleep=sleeps)
+            d = await r.dependencies(**kw)
+        return d.model_dump(exclude={"provenance"})
+
+    systems = sorted({n[k] for n in DATASET for k in ("source_system", "destination_system")})
+    cases = 0
+    for system in systems:
+        for direction in ("downstream", "upstream", "both"):
+            for depth in (1, 2, 3):
+                for max_items in (1, 2, 3, 50):
+                    for dep in (False, True):
+                        kw = dict(system=system, direction=direction, depth=depth, env=None,
+                                  include_deprecated=dep, max_items=max_items)
+                        assert await run("1.0", **kw) == await run("1.1", **kw), kw
+                        cases += 1
+    assert cases == len(systems) * 72

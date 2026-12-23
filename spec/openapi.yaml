@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Confida Integra — Northbound API
-  version: "1.0"
+  version: "1.1"
   summary: Read-only pull interface for the live integration register.
   description: |
     Public northbound API (`/api/v1`) of Confida Integra. Bearer-token
@@ -9,8 +9,13 @@ info:
 
     This document is the **public contract**. It intentionally covers only the
     stable, externally-supported endpoints: `/integrations`, `/integrations/{id}`,
-    `/stats` and `/meta`. The product also serves `/systems` endpoints, which are
+    `/stats` and `/meta`. The product also serves `/systems` endpoints (a list,
+    a detail and, from 1.1, `/systems/{name}/dependencies`), which are
     **not yet part of the public contract** (see `versioning-policy.md`).
+
+    **1.1** adds the `q` search parameter and dotted names in `fields`. Both
+    are additive; `/meta` reports the `api_version` a deployment serves, and a
+    1.0 server ignores them.
   license:
     name: CC-BY-4.0
     url: https://creativecommons.org/licenses/by/4.0/
@@ -42,8 +47,18 @@ paths:
         - { $ref: "#/components/parameters/source" }
         - name: system
           in: query
-          description: Match integrations whose source or destination system contains this value.
+          description: >-
+            Match integrations whose source or destination system has exactly this
+            name, compared case-insensitively. Use `q` for a partial match.
           schema: { type: string }
+        - name: q
+          in: query
+          description: >-
+            Free-text search (1.1). Every whitespace-separated word must occur,
+            case-insensitively, in `source_system`, `destination_system`, `name`,
+            `protocol`, `owner` or `data_model_name`. Combines with the other
+            filters with AND.
+          schema: { type: string, maxLength: 200 }
         - name: team
           in: query
           schema: { type: string }
@@ -53,7 +68,10 @@ paths:
           schema: { type: string, format: date-time }
         - name: fields
           in: query
-          description: Comma-separated allow-list of fields to project into each record.
+          description: >-
+            Comma-separated allow-list of fields to project into each record; `id`
+            is always kept. From 1.1 a dotted name keeps one key of a nested
+            object, for example `source_system,extra.criticality`.
           schema: { type: string }
         - { $ref: "#/components/parameters/page" }
         - { $ref: "#/components/parameters/per_page" }
