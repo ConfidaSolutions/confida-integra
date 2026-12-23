@@ -45,6 +45,11 @@ versioning follows [Semantic Versioning](https://semver.org/) as scoped in
   the hash alone and from source objects through to the id. Generated from the
   product's collector code and checked against it in every build.
 
+### Changed
+
+- **Python SDK needs Python 3.10** (was 3.9, which is past its end of life and
+  no longer provided by the CI runners). Tested on 3.10 and 3.13.
+
 ### Fixed
 
 - SDK: the `missing` filter was silently dropped instead of sent; the README

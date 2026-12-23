@@ -7,7 +7,7 @@ name = "confida-integra-client"
 version = "0.1.0"
 description = "Python client for the Confida Integra northbound API"
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 license = "Apache-2.0"
 authors = [{ name = "Confida Solutions Oy", email = "info@confida.solutions" }]
 keywords = ["confida", "integration", "cmdb", "openshift", "proxmox", "register"]

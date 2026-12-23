@@ -7,7 +7,7 @@ name = "confida-integra-mcp"
 version = "0.1.0"
 description = "MCP server that lets AI assistants query a Confida Integra integration register"
 readme = "README.md"
-# The MCP Python SDK 2.x needs 3.10; the client SDK alone still runs on 3.9.
+# The MCP Python SDK 2.x needs 3.10, as does the client SDK.
 requires-python = ">=3.10"
 license = "Apache-2.0"
 authors = [{ name = "Confida Solutions Oy", email = "info@confida.solutions" }]
